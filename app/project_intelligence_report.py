@@ -13,6 +13,8 @@ from io import BytesIO
 from typing import Any, Mapping
 
 from app.research_report import _plain, _p, MAX_NOTE_CHARS, MAX_TITLE_CHARS
+# MINELENS_CANDIDATE_REPORT_APPENDIX_V1
+from app.project_candidate_appendix import prepare_candidate_leads
 
 
 QUALIFIERS = {
@@ -111,11 +113,13 @@ def prepare_intelligence_profile(
 def generate_intelligence_profile_pdf(
     record: Mapping[str, Any], *, report_title: str = "MineLens | Mining Intelligence Profile",
     analyst_notes: str = "", generated_on: date | None = None,
+    candidate_passages: list[dict[str, Any]] | None = None,
 ) -> bytes:
     """Render a sourced A4 PDF for one existing facility or verified project."""
     prepared = prepare_intelligence_profile(
         record, report_title=report_title, analyst_notes=analyst_notes,
     )
+    candidate_leads = prepare_candidate_leads(candidate_passages)
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_LEFT
     from reportlab.lib.pagesizes import A4
@@ -320,6 +324,28 @@ def generate_intelligence_profile_pdf(
     if not any(prepared["sources"]):
         story.append(txt("Source citations are documented above; no public link is recorded."))
 
+    if candidate_leads:
+        story.append(rich("UNVERIFIED research leads (manually selected)", "MLProfileHeading"))
+        story.append(txt(
+            "These are NOT verified claims about this exact facility or project. "
+            "A text match alone does not establish entity identity, ownership, production, "
+            "investment, or mine status. Leads were manually selected for further review; "
+            "none were promoted into verified facts above.", "MLProfileSmall"
+        ))
+        for lead_number, lead in enumerate(candidate_leads, 1):
+            lead_bits = [
+                rich(
+                    f"<b>Research lead {lead_number}: {_p(lead['document'])} "
+                    f"| page {_p(lead['page'])}</b>", "MLProfileSmall"
+                ),
+                txt(
+                    f"Local chunk file: {lead['file']} | JSONL row {lead['source_row']} "
+                    f"| search term: {lead['matched_term']}", "MLProfileMuted"
+                ),
+                txt(lead["excerpt"], "MLProfileSmall"),
+            ]
+            story.append(KeepTogether(lead_bits))
+            story.append(Spacer(1, 4))
     story.append(rich("Method and limitations", "MLProfileHeading"))
     story.append(txt(
         "This report uses pre-existing structured MineLens records. USGS operator, "

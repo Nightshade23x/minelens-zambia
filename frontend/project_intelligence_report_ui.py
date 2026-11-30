@@ -8,6 +8,9 @@ import re
 import streamlit as st
 
 from app.project_intelligence import load_catalog
+# MINELENS_CANDIDATE_REPORT_APPENDIX_V1
+from app.project_candidate_appendix import selected_candidates_for_record
+from frontend.project_candidate_picker import BUNDLE_KEY
 from app.project_intelligence_report import (
     friendly_qualifier, generate_intelligence_profile_pdf,
     prepare_intelligence_profile,
@@ -75,6 +78,19 @@ def render_profile_report_ui() -> None:
     b.metric("Reported capacity records", len(prepared["capacities"]))
     c.metric("Documentary claims", len(prepared["claims"]))
 
+    candidate_bundle = st.session_state.get(BUNDLE_KEY)
+    pending_leads = selected_candidates_for_record(candidate_bundle, selected_id)
+    include_candidate_leads = False
+    if pending_leads:
+        st.info(
+            f"{len(pending_leads)} manually selected candidate mention(s) are ready "
+            "for an UNVERIFIED research-leads appendix. These are not verified claims."
+        )
+        include_candidate_leads = st.checkbox(
+            "Include these UNVERIFIED research leads in the PDF appendix",
+            value=True, key=f"ml_include_candidate_leads_{selected_id}",
+        )
+    candidate_leads = pending_leads if include_candidate_leads else []
     preview, evidence, export = st.tabs(["Report preview", "Sources & limitations", "Generate PDF"])
     with preview:
         st.markdown("**Reported operator / developer**")
@@ -121,15 +137,23 @@ def render_profile_report_ui() -> None:
             "Capacity is not output and district matching is not site geolocation."
         )
 
+        if pending_leads:
+            st.markdown("**Candidate mentions from the Explorer (NOT verified)**")
+            for n, lead in enumerate(pending_leads, 1):
+                with st.expander(f"Research lead {n}: {lead['document']} | p. {lead['page']}"):
+                    st.write(lead['excerpt'])
+                    st.caption(f"{lead['file']} | JSONL row {lead['source_row']}")
     with export:
         st.subheader("Generate source-backed PDF")
         fingerprint = hashlib.sha256(json.dumps(selected, sort_keys=True, default=str).encode("utf-8")).hexdigest()
-        options_key = (selected_id, report_title, analyst_notes, fingerprint)
+        candidate_hash = hashlib.sha256(json.dumps(candidate_leads, sort_keys=True).encode("utf-8")).hexdigest()
+        options_key = (selected_id, report_title, analyst_notes, fingerprint, candidate_hash)
         if st.button("Generate selected profile PDF", type="primary"):
             try:
                 with st.spinner("Formatting sourced profile..."):
                     pdf = generate_intelligence_profile_pdf(
                         selected, report_title=report_title, analyst_notes=analyst_notes,
+                        candidate_passages=candidate_leads,
                     )
             except ImportError:
                 st.error("ReportLab is missing. Install it with: python -m pip install -r requirements-report.txt")

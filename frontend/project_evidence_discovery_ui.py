@@ -4,6 +4,8 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
+# MINELENS_CANDIDATE_REPORT_APPENDIX_V1
+from frontend.project_candidate_picker import render_candidate_picker
 from app.project_evidence_discovery import (
     candidate_passages_csv, find_candidate_passages, suggested_search_term,
 )
@@ -76,3 +78,4 @@ def render_candidate_search(record: dict) -> None:
         mime="text/csv",
         key=f"ml_discovery_download_{record_id}",
     )
+    render_candidate_picker(record_id, hits, term)
