@@ -10,6 +10,10 @@ from app.project_evidence_discovery import (
     candidate_passages_csv, find_candidate_passages, suggested_search_term,
 )
 
+from app.project_evidence_ranking import (
+    rank_candidate_passages, display_candidates, ranked_candidate_passages_csv,
+)
+
 
 def render_candidate_search(record: dict) -> None:
     """Search local ingested text without claiming entity resolution."""
@@ -34,13 +38,14 @@ def render_candidate_search(record: dict) -> None:
     if requested:
         try:
             with st.spinner("Scanning local text chunks..."):
-                result = find_candidate_passages(term, limit=limit)
+                result = find_candidate_passages(term, limit=25)
         except (OSError, ValueError) as exc:
             st.error(f"Could not search local documents: {exc}")
             return
         st.session_state["ml_source_discovery_result"] = {
             "record_id": record_id,
             "query": term,
+            "requested_limit": limit,
             "result": result,
         }
 
@@ -48,7 +53,23 @@ def render_candidate_search(record: dict) -> None:
     if not isinstance(stored, dict) or stored.get("record_id") != record_id:
         return
     result = stored["result"]
-    hits = result["matches"]
+    # MINELENS PROJECT EVIDENCE RANKING V1
+    reviewed = rank_candidate_passages(
+        result["matches"], record, query=str(stored.get("query") or ""),
+    )
+    hide_repeats = st.checkbox(
+        "Hide likely repeated passages within one source document",
+        value=True, key=f"ml_source_repeats_{record_id}",
+    )
+    hits = display_candidates(
+        reviewed, limit=int(stored.get("requested_limit") or 10),
+        hide_same_source_repeats=hide_repeats,
+    )
+    st.caption(
+        "Review ordering uses nearby names and reported operator/location terms. "
+        "It is NOT entity verification, a confidence score, or confirmation of facts. "
+        "Possible copies across different source files remain visible."
+    )
     col1, col2, col3 = st.columns(3)
     col1.metric("Candidate passages", len(hits))
     col2.metric("Document files scanned", result["files_scanned"])
@@ -61,19 +82,25 @@ def render_candidate_search(record: dict) -> None:
 
     st.dataframe(pd.DataFrame([
         {"Document": r["document"], "Page (if recorded)": r["page"],
-         "Matched term": r["matched_term"], "Excerpt": r["excerpt"]}
+         "Matched term": r["matched_term"],
+         "Context cues": r["context_signals"],
+         "Repeat check": r["duplicate_status"], "Excerpt": r["excerpt"]}
         for r in hits
     ]), hide_index=True, use_container_width=True)
     for n, hit in enumerate(hits, 1):
         with st.expander(f"Candidate {n}: {hit['document']} | page {hit['page']}"):
             st.write(hit["excerpt"])
             st.caption(
+                f"Context cues: {hit['context_signals']} | "
+                f"Repeat check: {hit['duplicate_status']}"
+            )
+            st.caption(
                 f"Chunk file: {hit['file']} | JSONL row: {hit['source_row']} | "
                 "Lexical match only; project identity and factual claims are unverified."
             )
     st.download_button(
         "Download candidate passages (CSV)",
-        data=candidate_passages_csv(hits),
+        data=ranked_candidate_passages_csv(hits),
         file_name="minelens_candidate_project_mentions.csv",
         mime="text/csv",
         key=f"ml_discovery_download_{record_id}",
